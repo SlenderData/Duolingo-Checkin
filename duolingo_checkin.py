@@ -331,13 +331,27 @@ def do_quests(jwt, sub, profile, clock, r):
     payload = {
         "metric_updates": [{"metric": m, "quantity": q} for m, q in increments.items()],
         "timezone": clock.name,
-        "timestamp": clock.now().replace(tzinfo=None).isoformat(),
+        # 必须带时区（Z 或 +08:00），不带时区的本地时间会被拒绝 (HTTP 400)
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
     }
-    st, _ = goals("POST", f"/users/{sub}/progress/batch", jwt, sub, payload)
+    st, body = goals("POST", f"/users/{sub}/progress/batch", jwt, sub, payload)
     ok = st in (200, 201)
     r["quest"] = f"✅ 已补齐 {len(deficits)} 个指标" if ok else f"❌ 上报失败 (HTTP {st})"
     log(f"每日任务补齐{'成功' if ok else f'失败 (HTTP {st})'}", "success" if ok else "error")
-    return ok
+    if not ok:
+        log(f"服务器返回：{str(body)[:500]}", "error")
+        return False
+
+    # 报告里显示提交后的进度
+    after = get_quest_progress(jwt, sub, clock.name)
+    if after:
+        pm = (after.get("goals") or {}).get("progress") or {}
+        r["today_xp"] = pm.get("daily_goal_daily_quest")
+        r["today_secs"] = pm.get("time_spent_core_daily_quest")
+        m = monthly_challenge(schema, after, clock.now())
+        if m:
+            r["monthly"] = f"{m[0]}/{m[1]}"
+    return True
 
 
 # ─── 单个账号 ─────────────────────────────────────────────────────
